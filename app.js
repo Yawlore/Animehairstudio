@@ -21,6 +21,21 @@ import {
   validateHairProject
 } from "./modules/project-schema.js?v=20260720-1";
 import {
+  createCustomIoRegistry
+} from "./modules/custom-io/registry.js?v=20260726-1";
+import {
+  mountCustomIoMenu
+} from "./modules/custom-io/menu.js?v=20260726-1";
+import {
+  mountVroidHairImport
+} from "./modules/vroid/hair-import-ui.js?v=20260726-1";
+import {
+  VROID_CUSTOM_IO_PROVIDER
+} from "./modules/vroid/custom-io-provider.js?v=20260726-1";
+import {
+  verifyVroidSourceLineage
+} from "./modules/vroid/source-lineage.js?v=20260724-1";
+import {
   APP_VERSION,
   CURVE_LATTICE_FEATURE_ENABLED,
   DEFAULT_BRAID_DEPTH_CURVE,
@@ -1336,6 +1351,29 @@ function installCustomScalpGuide(model, { name = "custom-scalp.obj", content = n
   if (preserveCoordinates && importedScalpGuideAsset) importedScalpGuideAsset.preserveCoordinates = true;
 }
 
+function clearCustomScalpGuide() {
+  for (const object of [
+    customScalpSurfaceMesh,
+    customScalpSurfaceWire,
+    customScalpSelectionOutline
+  ]) {
+    if (!object) continue;
+    scalpSurfaceGroup.remove(object);
+    object.geometry?.dispose();
+    if (Array.isArray(object.material)) {
+      object.material.forEach((material) => material.dispose());
+    } else {
+      object.material?.dispose();
+    }
+  }
+  customScalpSurfaceMesh = null;
+  customScalpSurfaceWire = null;
+  customScalpSelectionOutline = null;
+  customScalpRegions = [];
+  importedScalpGuideAsset = null;
+  setScalpGuideSource("default");
+}
+
 function setScalpGuideSource(source) {
   scalpGuideSource = source === "custom" && customScalpSurfaceMesh ? "custom" : "default";
   scalpGuideSourceInput.value = scalpGuideSource;
@@ -1671,6 +1709,7 @@ let toolRadialGesture = null;
 let viewportEditMode = "strand";
 let duplicatePlacement = null;
 let restoringHistory = false;
+let historyRestoreInProgress = false;
 let inputUndoCaptured = false;
 const inputs = {
   name: document.querySelector("#lockName"),
@@ -1722,6 +1761,7 @@ const hierarchyToggle = document.querySelector("#hierarchyToggle");
 const proportionalToggle = document.querySelector("#proportionalToggle");
 const appMenuTriggers = [...document.querySelectorAll(".app-menu-trigger")];
 const appMenuDropdowns = [...document.querySelectorAll(".app-menu-dropdown")];
+let customIoMenuController = null;
 const viewportNavigationTips = document.querySelector("#viewportNavigationTips");
 const languageSelect = document.querySelector("#languageSelect");
 const appVersionLabel = document.querySelector("#appVersionLabel");
@@ -1818,6 +1858,9 @@ const presetLibraryGrid = document.querySelector("#presetLibraryGrid");
 const presetLibraryStatus = document.querySelector("#presetLibraryStatus");
 const presetFilterButtons = [...document.querySelectorAll("[data-preset-filter]")];
 const hairProjectFileInput = document.querySelector("#hairProjectFile");
+const vroidHairFileInput = document.querySelector("#vroidHairFile");
+const customIoMenuHost = document.querySelector("#customIoMenuHost");
+const vroidImportStatus = document.querySelector("#vroidImportStatus");
 const headMeshFileInput = document.querySelector("#headMeshFile");
 const importHeadMeshMenu = document.querySelector("#importHeadMeshMenu");
 const undoButton = document.querySelector("#undoAction");
@@ -2242,6 +2285,9 @@ let activePresetFilter = "full";
 let currentProjectName = "Untitled Hair Project";
 let projectSaveInProgress = false;
 let importedHeadAsset = null;
+let currentVroidSource = null;
+let pendingVroidImportHistoryEntry = null;
+let defaultProjectState = null;
 
 const GUIDE_HEAD_REFERENCE_SIZE = 26.760177;
 const GUIDE_BOUNDS_EXCLUDED_GROUPS = new Set(["body_clean_nosupport"]);
@@ -5151,6 +5197,7 @@ function syncAppMenuVisibility() {
 }
 
 function closeAppMenus(exceptMenu = null) {
+  customIoMenuController?.close();
   appMenuDropdowns.forEach((menu) => {
     if (menu === exceptMenu) return;
     menu.classList.add("hidden");
@@ -12288,6 +12335,91 @@ function snapshotState() {
   };
 }
 
+function cloneEditorAsset(value) {
+  if (value == null) return null;
+  return {
+    ...value,
+    ...(Array.isArray(value.quadWirePositions)
+      ? { quadWirePositions: [...value.quadWirePositions] }
+      : {})
+  };
+}
+
+function sameEditorAsset(left, right) {
+  if (left == null || right == null) return left == null && right == null;
+  return left.format === right.format
+    && left.name === right.name
+    && left.content === right.content
+    && Boolean(left.preserveCoordinates) === Boolean(right.preserveCoordinates)
+    && JSON.stringify(left.quadWirePositions || null)
+      === JSON.stringify(right.quadWirePositions || null);
+}
+
+function createDefaultProjectState() {
+  if (!defaultProjectState) {
+    throw new Error("The default Anime Hair Studio project state is unavailable");
+  }
+  return structuredClone(defaultProjectState);
+}
+
+function captureEditorCheckpoint() {
+  return {
+    state: snapshotState(),
+    headAsset: cloneEditorAsset(importedHeadAsset),
+    scalpGuideAsset: cloneEditorAsset(importedScalpGuideAsset),
+    vroidSource: currentVroidSource,
+    projectName: currentProjectName,
+    strandGroupOpen: [...strandGroupOpen],
+    presetLibraryOpen: !presetLibrary.classList.contains("hidden")
+  };
+}
+
+async function restoreCheckpointHeadAsset(asset) {
+  if (sameEditorAsset(importedHeadAsset, asset)) return;
+  if (asset?.format === "obj" && typeof asset.content === "string") {
+    const model = new OBJLoader().parse(asset.content);
+    installGuideModel(model, { normalize: true });
+    importedHeadAsset = cloneEditorAsset(asset);
+    document.querySelector("#importHeadMesh").title =
+      `Using ${asset.name || "custom head"}. Import another head mesh`;
+    return;
+  }
+  await loadDefaultGuideModel();
+  importedHeadAsset = null;
+  document.querySelector("#importHeadMesh").title =
+    "Import head mesh from an OBJ file";
+}
+
+function restoreCheckpointScalpAsset(asset) {
+  if (sameEditorAsset(importedScalpGuideAsset, asset)) return;
+  if (asset?.format === "obj" && typeof asset.content === "string") {
+    const model = new OBJLoader().parse(asset.content);
+    installCustomScalpGuide(model, {
+      name: asset.name || "custom-scalp.obj",
+      content: asset.content,
+      preserveCoordinates: Boolean(asset.preserveCoordinates),
+      quadWirePositions: asset.quadWirePositions
+    });
+    return;
+  }
+  importedScalpGuideAsset = null;
+  setScalpGuideSource("default");
+}
+
+async function restoreEditorCheckpoint(checkpoint) {
+  await restoreCheckpointHeadAsset(checkpoint.headAsset);
+  restoreCheckpointScalpAsset(checkpoint.scalpGuideAsset);
+  restoreState(checkpoint.state);
+  currentVroidSource = checkpoint.vroidSource;
+  currentProjectName = checkpoint.projectName;
+  strandGroupOpen.clear();
+  checkpoint.strandGroupOpen.forEach(([group, open]) => {
+    strandGroupOpen.set(group, open);
+  });
+  setPresetLibraryOpen(checkpoint.presetLibraryOpen);
+  updateHistoryButtons();
+}
+
 function scalpTriangleRegion(mesh, triangleIndex) {
   if (mesh === customScalpSurfaceMesh) {
     return customScalpRegions[triangleIndex] || "unassigned";
@@ -12694,8 +12826,64 @@ function buildHairProjectFile(name) {
     state: snapshotState(),
     strandGroups: STRAND_GROUPS,
     headAsset: importedHeadAsset,
-    scalpGuideAsset: importedScalpGuideAsset
+    scalpGuideAsset: importedScalpGuideAsset,
+    vroidSource: currentVroidSource
   });
+}
+
+function captureVroidImportCheckpoint() {
+  const checkpoint = captureEditorCheckpoint();
+  pendingVroidImportHistoryEntry = {
+    kind: "editor",
+    checkpoint
+  };
+  undoHistory.push(pendingVroidImportHistoryEntry);
+  redoHistory.clear();
+  updateHistoryButtons();
+  return checkpoint;
+}
+
+async function resetEditorForVroidImport() {
+  await loadDefaultGuideModel();
+  importedHeadAsset = null;
+  scalpBuilderEditedPoints = null;
+  editedScalpRegions = [];
+  await ensureEditedScalpSurface();
+  clearCustomScalpGuide();
+  document.querySelector("#importHeadMesh").title =
+    "Import head mesh from an OBJ file";
+}
+
+function applyPreparedVroidImport(prepared) {
+  strandGroupOpen.set("bangs", true);
+  restoreState(prepared.state);
+  currentVroidSource = prepared.vroidSource;
+  currentProjectName = prepared.summary.name;
+  setPresetLibraryOpen(false);
+  presetLibraryStatus.textContent =
+    `${prepared.summary.name} imported from VRoid`;
+}
+
+async function rollbackVroidImport(checkpoint) {
+  const entry = undoHistory.pop();
+  if (
+    entry !== pendingVroidImportHistoryEntry
+    || entry?.checkpoint !== checkpoint
+  ) {
+    if (entry) undoHistory.push(entry);
+    throw new Error("VRoid import history checkpoint is no longer current");
+  }
+  try {
+    await restoreEditorCheckpoint(checkpoint);
+  } finally {
+    pendingVroidImportHistoryEntry = null;
+    updateHistoryButtons();
+  }
+}
+
+function completeVroidImport() {
+  pendingVroidImportHistoryEntry = null;
+  updateHistoryButtons();
 }
 
 async function importScalpGuideMeshFile(file) {
@@ -12823,32 +13011,33 @@ async function saveHairProjectThroughLocalDialog() {
 async function openHairProjectFile(file) {
   try {
     const project = validateHairProject(JSON.parse(await file.text()));
-    if (project.headAsset?.format === "obj" && typeof project.headAsset.content === "string") {
-      const model = new OBJLoader().parse(project.headAsset.content);
-      installGuideModel(model, { normalize: true });
-      importedHeadAsset = { ...project.headAsset };
-      document.querySelector("#importHeadMesh").title = `Using ${project.headAsset.name || "custom head"}. Import another head mesh`;
-    } else if (Object.prototype.hasOwnProperty.call(project, "headAsset")) {
-      await loadDefaultGuideModel();
-      document.querySelector("#importHeadMesh").title = "Import head mesh from an OBJ file";
+    const nextVroidSource = project.vroidSource
+      ? await verifyVroidSourceLineage(project.vroidSource)
+      : null;
+    const checkpoint = captureEditorCheckpoint();
+    const historyEntry = { kind: "editor", checkpoint };
+    undoHistory.push(historyEntry);
+    redoHistory.clear();
+    updateHistoryButtons();
+    try {
+      if (Object.prototype.hasOwnProperty.call(project, "headAsset")) {
+        await restoreCheckpointHeadAsset(project.headAsset);
+      }
+      if (Object.prototype.hasOwnProperty.call(project, "scalpGuideAsset")) {
+        restoreCheckpointScalpAsset(project.scalpGuideAsset);
+      }
+      restoreState(project.state);
+      currentVroidSource = nextVroidSource;
+      if (project.metadata?.name) currentProjectName = project.metadata.name;
+      presetLibraryStatus.textContent = `${project.metadata?.name || "Project"} opened`;
+      setPresetLibraryOpen(false);
+    } catch (error) {
+      const entry = undoHistory.pop();
+      if (entry !== historyEntry && entry) undoHistory.push(entry);
+      await restoreEditorCheckpoint(checkpoint);
+      updateHistoryButtons();
+      throw error;
     }
-    if (project.scalpGuideAsset?.format === "obj" && typeof project.scalpGuideAsset.content === "string") {
-      const scalpModel = new OBJLoader().parse(project.scalpGuideAsset.content);
-      installCustomScalpGuide(scalpModel, {
-        name: project.scalpGuideAsset.name || "custom-scalp.obj",
-        content: project.scalpGuideAsset.content,
-        preserveCoordinates: Boolean(project.scalpGuideAsset.preserveCoordinates),
-        quadWirePositions: project.scalpGuideAsset.quadWirePositions
-      });
-    } else if (Object.prototype.hasOwnProperty.call(project, "scalpGuideAsset")) {
-      importedScalpGuideAsset = null;
-      setScalpGuideSource("default");
-    }
-    pushUndoState();
-    restoreState(project.state);
-    if (project.metadata?.name) currentProjectName = project.metadata.name;
-    presetLibraryStatus.textContent = `${project.metadata?.name || "Project"} opened`;
-    setPresetLibraryOpen(false);
   } catch (error) {
     console.error(error);
     presetLibraryStatus.textContent = "Could not open project file";
@@ -12859,30 +13048,61 @@ async function openHairProjectFile(file) {
 
 function pushUndoState() {
   if (restoringHistory) return;
-  undoHistory.push(snapshotState());
+  undoHistory.push({ kind: "scene", state: snapshotState() });
   redoHistory.clear();
   updateHistoryButtons();
 }
 
-function undoLastAction() {
-  const state = undoHistory.pop();
-  if (!state) return;
-  redoHistory.push(snapshotState());
-  restoreState(state);
-  updateHistoryButtons();
+function captureHistoryCounterpart(entry) {
+  return entry.kind === "editor"
+    ? { kind: "editor", checkpoint: captureEditorCheckpoint() }
+    : { kind: "scene", state: snapshotState() };
 }
 
-function redoLastAction() {
-  const state = redoHistory.pop();
-  if (!state) return;
-  undoHistory.push(snapshotState());
-  restoreState(state);
+async function restoreHistoryEntry(entry) {
+  if (entry.kind === "editor") {
+    await restoreEditorCheckpoint(entry.checkpoint);
+    return;
+  }
+  restoreState(entry.state);
+}
+
+async function moveHistoryEntry(source, target, actionName) {
+  if (historyRestoreInProgress) return;
+  const entry = source.pop();
+  if (!entry) return;
+  const counterpart = captureHistoryCounterpart(entry);
+  target.push(counterpart);
+  historyRestoreInProgress = true;
   updateHistoryButtons();
+  try {
+    await restoreHistoryEntry(entry);
+  } catch (error) {
+    target.pop();
+    source.push(entry);
+    console.error(`Could not ${actionName} the previous editor state`, error);
+    presetLibraryStatus.textContent = `Could not ${actionName} editor state`;
+  } finally {
+    historyRestoreInProgress = false;
+    updateHistoryButtons();
+  }
+}
+
+async function undoLastAction() {
+  await moveHistoryEntry(undoHistory, redoHistory, "undo");
+}
+
+async function redoLastAction() {
+  await moveHistoryEntry(redoHistory, undoHistory, "redo");
 }
 
 function updateHistoryButtons() {
-  if (undoButton) undoButton.disabled = undoHistory.length === 0;
-  if (redoButton) redoButton.disabled = redoHistory.length === 0;
+  if (undoButton) {
+    undoButton.disabled = historyRestoreInProgress || undoHistory.length === 0;
+  }
+  if (redoButton) {
+    redoButton.disabled = historyRestoreInProgress || redoHistory.length === 0;
+  }
 }
 
 function restoreState(state, { preservePlacement = false, deferRootAttachments = false } = {}) {
@@ -19113,6 +19333,31 @@ hairProjectFileInput.addEventListener("change", () => {
   const [file] = hairProjectFileInput.files;
   if (file) openHairProjectFile(file);
 });
+const customIoRegistry = createCustomIoRegistry([
+  VROID_CUSTOM_IO_PROVIDER
+]);
+customIoMenuController = mountCustomIoMenu({
+  host: customIoMenuHost,
+  registry: customIoRegistry
+});
+const vroidImportControl = customIoMenuController.getOperationControl(
+  "vroid",
+  "import"
+);
+mountVroidHairImport({
+  button: vroidImportControl,
+  fileInput: vroidHairFileInput,
+  status: vroidImportStatus,
+  adapter: {
+    createBaseState: createDefaultProjectState,
+    hasContent: () => locks.length > 0 || guides.length > 0,
+    captureCheckpoint: captureVroidImportCheckpoint,
+    resetDefaultHead: resetEditorForVroidImport,
+    applyPrepared: applyPreparedVroidImport,
+    rollback: rollbackVroidImport,
+    onImported: completeVroidImport
+  }
+});
 let enterHeadSetupAfterHeadImport = false;
 document.querySelector("#importHeadMesh").addEventListener("click", () => {
   enterHeadSetupAfterHeadImport = false;
@@ -19974,7 +20219,10 @@ appMenuTriggers.forEach((trigger) => {
 });
 appMenuDropdowns.forEach((menu) => {
   menu.addEventListener("click", (event) => {
-    if (event.target.closest("button")) closeAppMenus();
+    const button = event.target.closest("button");
+    if (button && button.getAttribute("aria-haspopup") !== "menu") {
+      closeAppMenus();
+    }
   });
 });
 setRadialMenusEnabled(radialMenusEnabled, { persist: false });
@@ -21520,4 +21768,5 @@ syncHairMaterialEditor();
 renderLockList();
 updateAttributeEditorMode();
 resize();
+defaultProjectState = snapshotState();
 animate();

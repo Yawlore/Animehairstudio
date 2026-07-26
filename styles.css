@@ -2217,6 +2217,32 @@ body.reference-image-drag-active .reference-outliner-group-head.reference-drop-h
   position: relative;
 }
 
+.app-menu-submenu-host,
+.app-menu-submenu-shell {
+  position: relative;
+}
+
+.app-menu-submenu {
+  top: -5px;
+  left: calc(100% + 6px);
+}
+
+.app-menu-submenu.open-left {
+  right: calc(100% + 6px);
+  left: auto;
+}
+
+.app-menu-submenu-arrow {
+  color: #8f8892;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.app-menu-dropdown button:hover .app-menu-submenu-arrow,
+.app-menu-dropdown button[aria-expanded="true"] .app-menu-submenu-arrow {
+  color: #83f7fc;
+}
+
 .app-menu-trigger {
   min-height: 26px;
   padding: 0 8px;
@@ -2379,6 +2405,23 @@ body.reference-image-drag-active .reference-outliner-group-head.reference-drop-h
   aspect-ratio: 1;
   display: grid;
   place-items: center;
+}
+
+#importVroidHair.busy {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.vroid-import-status {
+  min-width: 0;
+  overflow: hidden;
+  color: #a9e7d1;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.vroid-import-status.error {
+  color: #ff9b9b;
 }
 
 #toggleWire.active {

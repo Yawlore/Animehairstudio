@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Anime Hair Studio</title>
-  <link rel="stylesheet" href="./styles.css?v=20260725-17" />
+  <link rel="stylesheet" href="./styles.css?v=20260726-1" />
   </head>
   <body>
     <main class="studio-shell">
@@ -25,6 +25,7 @@
                   <span>Local Save</span>
                   <span class="local-save-warning" aria-hidden="true">&#9888;</span>
                 </button>
+                <div id="customIoMenuHost" class="app-menu-submenu-host"></div>
                 <div class="app-menu-separator" role="separator"></div>
                 <button id="exportObj" type="button" role="menuitem"><span>Export to OBJ</span></button>
                 <button id="exportMaya" type="button" role="menuitem"><span>Export to Python For Maya</span></button>
@@ -104,8 +105,10 @@
           <span id="strandCount" hidden>0 strands</span>
         </div>
         <input id="hairProjectFile" class="hidden-file-input" type="file" accept=".json,.animehair.json,application/json" />
+        <input id="vroidHairFile" class="hidden-file-input" type="file" accept=".vroidcustomitem,application/octet-stream" />
         <input id="headMeshFile" class="hidden-file-input" type="file" accept=".obj,model/obj,text/plain" />
         <input id="referenceImageFile" class="hidden-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" />
+        <span id="vroidImportStatus" class="vroid-import-status" role="status" aria-live="polite"></span>
       </header>
       <aside class="outliner-panel" aria-label="Scene outliner">
         <div class="outliner-titlebar">
@@ -1075,10 +1078,11 @@
       {
         "imports": {
           "three": "https://unpkg.com/three@0.165.0/build/three.module.js",
-          "three/addons/": "https://unpkg.com/three@0.165.0/examples/jsm/"
+          "three/addons/": "https://unpkg.com/three@0.165.0/examples/jsm/",
+          "fflate": "./node_modules/fflate/esm/browser.js"
         }
       }
     </script>
-    <script type="module" src="./app.js?v=20260725-25"></script>
+    <script type="module" src="./app.js?v=20260726-1"></script>
   </body>
 </html>
