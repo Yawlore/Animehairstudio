@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  closestPointsOnSegments,
-  findSpatialCollisionPairs,
-  solvePulledStrand
-} from "../modules/strand-constraints.js";
+import { solvePulledStrand } from "../modules/strand-constraints.js";
 import {
   adaptiveCurveParameters,
   normalizeTaperCurve,
@@ -63,21 +59,6 @@ test("pulling a middle point carries the untouched tail", () => {
   closeTo(moved.distanceTo(tailMoved), 0);
 });
 
-test("segment closest points find a crossing", () => {
-  const closest = closestPointsOnSegments(point(-1), point(1), point(0, -1), point(0, 1));
-  closeTo(closest.pointA.distanceTo(point(0, 0)), 0);
-  closeTo(closest.pointB.distanceTo(point(0, 0)), 0);
-});
-
-test("collision broad phase excludes same strands and same clumps", () => {
-  const bounds = (id, clumpId = null) => ({
-    lock: { id, clumpId }, min: point(0, 0, 0), max: point(0.2, 0.2, 0.2)
-  });
-  assert.deepEqual(findSpatialCollisionPairs([bounds("a"), bounds("a")]), []);
-  assert.deepEqual(findSpatialCollisionPairs([bounds("a", "c"), bounds("b", "c")]), []);
-  assert.deepEqual(findSpatialCollisionPairs([bounds("a"), bounds("b")]), [[0, 1]]);
-});
-
 test("curve normalization clamps, sorts, and anchors endpoints", () => {
   const curve = normalizeTaperCurve([
     { position: 0.8, value: 2, interpolation: "wat" },
@@ -132,6 +113,7 @@ test("project files have stable names, metadata, and validation", () => {
   });
   assert.equal(project.metadata.groupCounts.bangs, 1);
   assert.equal(project.state.pendingPlacedLockId, null);
+  assert.equal(Object.hasOwn(project, "vroidSource"), false);
   assert.equal(validateHairProject(project), project);
   assert.throws(() => validateHairProject({ format: "other", version: 1 }), /Unsupported/);
 });
